@@ -1,0 +1,32 @@
+idf_component_register(
+    SRCS
+        "app_main.c"
+        "external_world.c"
+        "status_led.c"
+        "buzzer.c"
+        "lis2dw12.c"
+        "network_manager.c"
+        "web_portal.c"
+        "server_runtime.c"
+    INCLUDE_DIRS "."
+    REQUIRES
+        app_settings
+        bareiron
+        nvs_flash
+        esp_wifi
+        esp_event
+        esp_netif
+        esp_http_server
+        esp_timer
+        esp_system
+        esp_psram
+        esp_driver_gpio
+        esp_driver_i2c
+        esp_driver_ledc
+        esp_driver_rmt
+        esp_driver_spi
+        fatfs
+        spi_nand_flash
+        spi_nand_flash_fatfs
+        lwip
+)

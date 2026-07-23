@@ -1,0 +1,11 @@
+This integration project is distributed under GPL-3.0.
+
+The bootstrap script downloads the upstream p2r3/bareiron source at the pinned
+commit declared in tools/bootstrap_bareiron.py. The upstream project is
+GPL-3.0 licensed and retains its original license and copyright notices.
+
+The ESP-IDF Component Manager downloads Espressif's spi_nand_flash,
+spi_nand_flash_fatfs, and their dependencies during the first build. Those
+managed components retain their own upstream licenses and notices.
+
+W25N01GV storage integration updated on 2026-07-23.

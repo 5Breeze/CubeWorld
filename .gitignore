@@ -1,0 +1,11 @@
+.pio/
+sdkconfig
+sdkconfig.old
+components/bareiron/
+tools/.cache/
+__pycache__/
+*.pyc
+managed_components/
+dependencies.lock
+sdkconfig.*
+!sdkconfig.defaults
