@@ -25,7 +25,7 @@ CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 
-# Verify every NAND write during initial hardware bring-up.
-CONFIG_NAND_FLASH_VERIFY_WRITE=y
+# Disable per-write read-back verification for higher NAND write throughput.
+CONFIG_NAND_FLASH_VERIFY_WRITE=n
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y

@@ -12,9 +12,12 @@
 #include "esp_vfs_fat_nand.h"
 #include "spi_nand_flash.h"
 
-#define WORLD_NAND_CLOCK_HZ          (20 * 1000 * 1000)
+#define WORLD_NAND_CLOCK_HZ          (80 * 1000 * 1000)
+#define WORLD_NAND_IO_MODE           SPI_NAND_IO_MODE_QIO
+#define WORLD_NAND_IO_MODE_NAME      "QIO"
 #define WORLD_NAND_MAX_TRANSFER_SIZE (8 * 1024)
 #define WORLD_NAND_ALLOCATION_UNIT   (16 * 1024)
+#define WORLD_NAND_FORMAT_IF_MOUNT_FAILED false
 
 static const char *TAG = "world_nand";
 static const char *MOUNT_PATH = "/world";
@@ -34,6 +37,17 @@ static void enable_nand_idle_pullups(void)
     (void)gpio_pullup_en(BOARD_WORLD_FLASH_CS);
     (void)gpio_pullup_en(BOARD_WORLD_FLASH_IO2_WP);
     (void)gpio_pullup_en(BOARD_WORLD_FLASH_IO3_HD);
+}
+
+static void release_quad_data_pullups(void)
+{
+    /*
+     * IO2 and IO3 are WP#/HOLD# only before the driver enables quad mode.
+     * Once QIO is active they are high-speed data lines, so remove the
+     * temporary internal pull-ups used during reset/initialisation.
+     */
+    (void)gpio_set_pull_mode(BOARD_WORLD_FLASH_IO2_WP, GPIO_FLOATING);
+    (void)gpio_set_pull_mode(BOARD_WORLD_FLASH_IO3_HD, GPIO_FLOATING);
 }
 
 static void release_nand_resources(void)
@@ -101,7 +115,7 @@ esp_err_t external_world_init(void)
 
     spi_nand_flash_config_t nand_config = {
         .device_handle = s_spi_device,
-        .io_mode = SPI_NAND_IO_MODE_SIO,
+        .io_mode = WORLD_NAND_IO_MODE,
         .flags = spi_flags,
     };
 
@@ -113,18 +127,30 @@ esp_err_t external_world_init(void)
         return err;
     }
 
-    ESP_LOGI(TAG, "W25N01GV initialized: SIO, %d MHz",
-             WORLD_NAND_CLOCK_HZ / 1000000);
+    release_quad_data_pullups();
+
+#ifdef CONFIG_NAND_FLASH_VERIFY_WRITE
+    const char *verify_status = "enabled";
+#else
+    const char *verify_status = "disabled";
+#endif
+    ESP_LOGI(TAG,
+             "W25N01GV initialized: %s, %d MHz, write verify %s",
+             WORLD_NAND_IO_MODE_NAME, WORLD_NAND_CLOCK_HZ / 1000000,
+             verify_status);
 
     const esp_vfs_fat_mount_config_t mount_config = {
-        .format_if_mount_failed = true,
+        .format_if_mount_failed = WORLD_NAND_FORMAT_IF_MOUNT_FAILED,
         .max_files = 8,
         .allocation_unit_size = WORLD_NAND_ALLOCATION_UNIT,
     };
 
     err = esp_vfs_fat_nand_mount(MOUNT_PATH, s_nand_device, &mount_config);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "NAND FATFS mount failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG,
+                 "NAND FATFS mount failed: %s; automatic formatting is "
+                 "disabled to protect existing world data",
+                 esp_err_to_name(err));
         release_nand_resources();
         return err;
     }
