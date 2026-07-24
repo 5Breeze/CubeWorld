@@ -1,29 +1,60 @@
 # Bareiron ESP32-S3 N16R8 + W25N01GV
 
-这是一个 **PlatformIO + ESP-IDF** 工程，面向 ESP32-S3 N16R8（16 MB 内置 Flash、8 MB Octal PSRAM）以及板载 **Winbond W25N01GVZEIG 1 Gbit SPI NAND**。
+<p align="center">
+  在 ESP32-S3 N16R8 上运行的轻量级 Minecraft Java 服务器，使用 W25N01GV SPI NAND 保存世界数据，并提供独立 AP 管理后台。<br>
+  A lightweight Minecraft Java server for ESP32-S3 N16R8 with W25N01GV SPI NAND storage and a standalone AP management dashboard.
+</p>
 
-工程集成并补丁化 `p2r3/bareiron`，固定在提交：
+<p align="center">
+  <a href="#中文">中文</a> · <a href="#english">English</a>
+</p>
+
+> [!IMPORTANT]
+> 本项目基于上游 [p2r3/bareiron](https://github.com/p2r3/bareiron) 修改，固定使用提交 `ddb071c36f686832c580fc9b7b2fbfae8100bb32`。本项目不是 Mojang Studios 或 Microsoft 的官方项目，也未获其认可或关联。
+
+---
+
+# 中文
+
+## 项目简介
+
+本仓库是一个 **PlatformIO + ESP-IDF** 工程，目标硬件为：
+
+- ESP32-S3 N16R8：16 MB 内置 Flash、8 MB Octal PSRAM；
+- Winbond W25N01GVZEIG：1 Gbit SPI NAND；
+- GPIO17 串联 9 颗 WS2812；
+- GPIO8 蜂鸣器；
+- LIS2DW12 加速度计，用于双击手势。
+
+工程将 Bareiron 适配到 ESP32-S3，并把世界数据保存到 W25N01GV 上的 FATFS：
 
 ```text
-ddb071c36f686832c580fc9b7b2fbfae8100bb32
+/world/world.bin
 ```
+
+设备正常启动后连接家庭 Wi-Fi，并在 TCP `25565` 端口运行 Minecraft 服务器。进入独立 AP 模式后，Minecraft 服务不会启动，此时可通过浏览器管理 Wi-Fi、玩家、封禁名单、世界存档、备份恢复及人数灯光曲线。
+
+<p align="center">
+  <img src="docs/images/dashboard-overview-players.png" alt="Bareiron AP 管理中心概览和玩家管理" width="100%">
+  <br>
+  <sub>AP 管理中心：概览、玩家管理与在线人数灯光曲线。</sub>
+</p>
 
 ## 主要功能
 
-- W25N01GV 使用 Espressif 官方 `spi_nand_flash` 驱动和 Dhara 磨损均衡层。
-- NAND 上的 FATFS 挂载到 `/world`，Bareiron 世界文件位于 `/world/world.bin`。
-- 首次挂载失败时自动格式化；W25N01GV 可用 FATFS 容量通常约为 117 MB。
-- ESP32-S3 的 8 MB Octal PSRAM 已启用；Bareiron 大型运行数据放入外部 RAM。
-- STA Wi-Fi、连接失败自动回退 AP、网页配置、NVS 保存。
-- 9 颗可寻址 RGB 灯、蜂鸣器、LIS2DW12 双击手势。
-- WS2812 使用 20 MHz RMT 标准化时序；无玩家时显示可见的低亮蓝色待机灯。
-- 运行时最大玩家数、用户名白名单和加入/退出提示。
-- Minecraft/PCL 多人服务器列表实时显示“在线人数 / 最大人数”。
-- AP 管理页显示已保存玩家、世界修改槽占用和 NAND 文件系统占用。
-- 支持清空世界（保留玩家）、分离导出/导入世界与玩家数据。
-- v14 AP 后台使用侧边栏、毛玻璃双语界面，并将 `src/assets/portal-bg.webp` 离线嵌入固件。
-- 支持单个/勾选批量/全部删除玩家，按用户名封禁、解封或“封禁并删除”。
-- 支持在线人数 0～16 的可编辑 WS2812 灯光关键点；未定义人数在相邻关键点之间平滑插值。
+- 使用 Espressif `spi_nand_flash`、Dhara 和 FATFS 管理 W25N01GV；
+- 世界文件和玩家数据保存在外部 NAND，而不是内部 Flash；
+- 启用 8 MB Octal PSRAM，承载 Bareiron 的大型运行数据；
+- STA Wi-Fi、NVS 配置保存、失败自动进入 AP；
+- 独立 AP 管理模式，避免运行中的 Minecraft 线程与网页管理并发；
+- Minecraft/PCL 服务器列表显示“在线人数 / 最大人数”；
+- 玩家单个删除、勾选批量删除、全部删除；
+- 玩家封禁、解封及“封禁并删除”；
+- 世界和玩家数据分离导入、导出，并进行版本与 CRC32 校验；
+- 一键清空世界方块修改，同时保留玩家资料；
+- 0～16 人 WS2812 灯光关键点；未定义人数在相邻关键点间平滑插值；
+- LIS2DW12 双击切换灯光与蜂鸣器，连续手势重启进入 AP；
+- 中英双语、侧边栏和毛玻璃风格管理页面。
 
 ## 硬件引脚
 
@@ -38,69 +69,59 @@ ddb071c36f686832c580fc9b7b2fbfae8100bb32
 | W25N01GV IO2 / WP# | 14 |
 | I2C SCL | 15 |
 | I2C SDA | 16 |
-| RGB 灯数据 | 17 |
+| WS2812 数据 | 17 |
 | LIS2DW12 INT1 | 18 |
 | USB D- / D+ | 19 / 20 |
 | BOOT | 0 |
 
 原理图副本位于 `docs/schematic.png`。
 
-## NAND 驱动配置
+## 软件环境
 
-本工程使用 Espressif 官方组件：
+推荐使用以下版本：
 
-```text
-espressif/spi_nand_flash 1.3.0
-espressif/spi_nand_flash_fatfs 1.1.0
-```
+| 项目 | 版本或要求 |
+|---|---|
+| PlatformIO Core | 支持 `espressif32 6.13.0` |
+| Espressif32 Platform | `6.13.0` |
+| ESP-IDF | `5.5.3` |
+| Python | `3.10+` |
+| Java | **21** |
+| Node.js | `18+` |
+| Git | 用于下载 Bareiron 源码 |
 
-依赖声明位于：
-
-```text
-src/idf_component.yml
-```
-
-ESP-IDF 5.5.3 使用 legacy NAND API：
-
-```text
-spi_nand_flash_init_device()
-esp_vfs_fat_nand_mount()
-```
-
-不要启用 `CONFIG_NAND_FLASH_ENABLE_BDL`；BDL + FATFS 路径要求更新的 ESP-IDF。
-
-为了先保证现有 PCB 稳定，NAND 默认运行在：
+首次生成注册表时，需要访问 GitHub 和 Mojang 下载服务器。Windows 下建议使用 VS Code + PlatformIO，并将工程放到不含中文和特殊字符的路径，例如：
 
 ```text
-SIO / 20 MHz / SPI half-duplex
+D:\pio\bareiron-esp32s3
 ```
 
-这只依赖 CS、CLK、IO0 和 IO1。程序还会对 CS#、WP# 和 HOLD# 开启 ESP32 内部上拉。硬件下一版仍建议给 CS#、WP#、HOLD# 各加外部上拉。
+## 编译与烧录
 
-`CONFIG_NAND_FLASH_VERIFY_WRITE=y` 默认开启，会在写入后回读校验。硬件验证稳定并希望提升写入速度时，可以在 `sdkconfig.defaults` 中改成：
+### 1. 获取工程
 
-```ini
-CONFIG_NAND_FLASH_VERIFY_WRITE=n
+克隆或下载本仓库后，进入包含 `platformio.ini` 的工程根目录：
+
+```powershell
+cd D:\pio\bareiron-esp32s3
 ```
 
-修改后需要删除生成的 `sdkconfig.esp32s3_n16r8` 和 `.pio` 再编译。
+### 2. 安装外部工具
 
-## 首次准备 Bareiron 注册表
+确认工具可用：
 
-Bareiron 的 Minecraft 注册表源码需要根据原版服务端生成。需要：
-
-- Python 3.10+
-- Java 21
-- Node.js 18+
-- 可访问 GitHub 和 Mojang 下载服务器
-
-建议将工程放到纯英文路径，例如：
-
-```text
-D:\pio\bareiron-w25n
+```powershell
+python --version
+java -version
+node --version
+pio --version
 ```
 
-在工程目录执行：
+`java -version` 必须显示 Java 21。若出现 `class file version 65.0` 与 `runtime 61.0` 的错误，说明当前仍在使用 Java 17。
+
+### 3. 首次生成 Bareiron 注册表
+
+仅首次构建，或删除了 `components/bareiron` 后执行：
 
 ```powershell
 python tools\generate_registries.py
@@ -108,208 +129,451 @@ python tools\generate_registries.py
 
 脚本会：
 
-1. 下载固定版本 Bareiron 到 `components/bareiron`；
-2. 应用 ESP32-S3、PSRAM、`/world/world.bin`、白名单和玩家上限补丁；
-3. 下载并校验 Minecraft 1.21.8 `server.jar`；
+1. 下载固定提交的 Bareiron 到 `components/bareiron`；
+2. 应用 ESP32-S3、PSRAM、NAND 世界文件、玩家上限和状态响应补丁；
+3. 下载并校验 Minecraft `1.21.8` 服务端；
 4. 运行 Mojang 数据生成器；
-5. 用 Node.js 生成 `registries.c` 和 `registries.h`。
+5. 使用 Node.js 生成 `registries.c` 和 `registries.h`。
 
-日常编译不需要重复执行，除非删除了 `components/bareiron`。
+日常编译不需要重复执行此步骤。
 
-## 客户端在线人数显示
-
-工程会在 Minecraft 的 Server List Ping 状态响应中加入：
-
-```json
-"players": {
-  "max": 16,
-  "online": 2
-}
-```
-
-`online` 来自 Bareiron 当前已进入游戏状态的玩家数，`max` 来自网页配置中的运行时玩家上限。因此 Minecraft Java 1.21.8 和 PCL2 的多人游戏服务器列表会显示类似：
-
-```text
-2 / 16
-```
-
-该功能由生成到 Bareiron 组件中的独立模块实现：
-
-```text
-components/bareiron/src/bareiron_status.c
-components/bareiron/include/bareiron_status.h
-```
-
-从旧版工程升级时，只需替换本工程的 `tools/bootstrap_bareiron.py` 并执行一次：
+### 4. 清理并编译
 
 ```powershell
-python tools\bootstrap_bareiron.py
-```
-
-脚本会原地更新状态响应模块，不会重新下载 Bareiron，也不会重新生成注册表。更新后清理 `.pio` 并重新烧录。
-
-## 编译、烧录和监视
-
-```powershell
+Remove-Item -Recurse -Force .pio -ErrorAction SilentlyContinue
 pio run
+```
+
+首次构建时，ESP-IDF Component Manager 会自动下载：
+
+```text
+espressif/spi_nand_flash 1.3.0
+espressif/spi_nand_flash_fatfs 1.1.0
+```
+
+### 5. 烧录固件
+
+将 `COM35` 替换为设备实际串口：
+
+```powershell
 pio run -t upload --upload-port COM35
+```
+
+### 6. 打开串口监视器
+
+```powershell
 pio device monitor -p COM35 -b 115200
 ```
 
-首次构建还会由 ESP-IDF Component Manager 下载 NAND 组件到：
-
-```text
-managed_components\
-```
-
-首次启动时，如果 NAND 尚无兼容 FATFS，会自动格式化，通常需要数秒。格式化期间不要断电。
-
-正常日志示例：
+正常启动时，应看到类似日志：
 
 ```text
 world_nand: W25N01GV initialized: SIO, 20 MHz
-vfs_fat_nand: Formatting FATFS partition, allocation unit size=16384
 world_nand: world volume mounted at /world, total=... KiB, free=... KiB
-network: station IP: 192.168.x.x
+network: station IP: 192.168.0.106
 server_runtime: starting bareiron Minecraft server on TCP/25565
+Server listening on port 25565...
 ```
 
-## AP 配置
+<p align="center">
+  <img src="docs/images/serial-server-start.png" alt="串口日志中的服务器 IP、端口和启动状态" width="100%">
+  <br>
+  <sub>从串口日志读取服务器 IP、端口和启动状态。</sub>
+</p>
 
-设备在以下情况进入 AP：
+## 连接 Minecraft 服务器
+
+1. 确保电脑与 ESP32-S3 连接到同一个局域网；
+2. 在串口日志中找到：
+
+   ```text
+   network: station IP: 192.168.x.x
+   ```
+
+3. Minecraft Java 版多人游戏中添加服务器；
+4. 服务器地址填写：
+
+   ```text
+   192.168.x.x:25565
+   ```
+
+5. 客户端版本使用 Minecraft Java `1.21.8`。
+
+PCL2 或 Minecraft 原版服务器列表可显示当前在线人数和网页配置的最大人数，例如 `2 / 16`。
+
+## AP 管理模式
+
+### 进入 AP 模式
+
+设备在以下情况下进入 AP：
 
 - 尚未保存 Wi-Fi；
-- 启动后 20 秒仍未获得 IP；
+- 启动后长时间未获得 IP；
 - Wi-Fi 连续重连失败；
-- 1 秒内连续检测到两次 LIS2DW12 双击事件。
+- 在 1 秒判定窗口内连续触发两次 LIS2DW12 双击事件。
 
-默认 AP：
+手势触发 AP 时，设备先写入一次性启动标志，再调用系统重启。重启后仅启动 SoftAP 和管理网页，不启动 Minecraft 服务。
+
+默认 AP 信息：
 
 ```text
 SSID: Bareiron-XXXX
 密码: bareiron8
-网页: http://192.168.4.1/
+管理地址: http://192.168.4.1/
 ```
 
-保存配置后设备会重启并应用新设置。Wi-Fi 初始化顺序已经修复，不会再因 `ESP_ERR_WIFI_MODE` 无限重启。
+<p align="center">
+  <img src="docs/images/ap-wifi-connect.png" alt="连接 Bareiron AP" width="522">
+  <br>
+  <sub>连接设备创建的 Bareiron AP。</sub>
+</p>
 
-### LIS2DW12 双击手势
+手机访问时，建议暂时关闭移动数据，避免系统因 AP 没有互联网而自动切换到蜂窝网络。
 
-- 第一次双击后开启 1 秒判定窗口。
-- 1 秒内再次双击：写入一次性 AP 启动标志并重启，灯光和蜂鸣器开关保持不变。
-- 1 秒内没有第二次双击：把灯光与蜂鸣器作为一个总开关同时切换。
-- 若网页中两项状态不一致，单次手势会先统一为“全部开启”；当两项都已开启时，单次手势会统一关闭。
+### 管理页面
 
-因为需要区分“单次双击”和“连续两次双击”，单次切换会在 1 秒窗口结束时生效。AP 通过重启进入，不再对运行中的服务器执行 APSTA 热切换。
-
-
-## AP 世界管理
-
-进入 AP 后打开：
+浏览器打开：
 
 ```text
 http://192.168.4.1/
 ```
 
-管理页使用侧边栏分类和毛玻璃风格，支持中英文即时切换。背景图位于 `src/assets/portal-bg.webp`，通过固件内嵌资源离线提供。功能包括：
+侧边栏将配置分为：
 
-- 显示 `world.bin` 中已保存的玩家名称、UUID、位置、生命值和饥饿值；
-- 单个删除、勾选批量删除或删除全部已保存玩家；
-- 单个/批量封禁和解封玩家，或“封禁并删除”；封禁优先于白名单；
-- 编辑 0～16 人的灯光关键点，包括两端颜色、亮度、波动强度和周期；
-- 未定义的人数自动在最近关键点之间平滑插值；
-- 显示世界修改槽占用百分比（已使用 `BlockChange` 槽 / 20000）；
-- 显示 W25N01GV FATFS 的已用空间、总空间和占用百分比；
-- 一键清空世界方块修改，保留玩家资料；
-- 导出、导入世界数据；
-- 导出、导入玩家数据。
+- 概览；
+- 玩家管理；
+- 灯光曲线；
+- 网络与访问；
+- 世界与存储；
+- 备份与恢复；
+- 系统。
 
-玩家删除在独立 AP 启动中直接采用 `world.bin.new` + `world.bin.bak` 原子替换；不会改动方块区。封禁名单和灯光曲线保存在 NVS。v14 会自动迁移 v13 的 Wi-Fi、开关、白名单和玩家上限配置，世界 NAND 数据保持不变。详细说明位于 `docs/AP_DASHBOARD_V14.md`。
+<p align="center">
+  <img src="docs/images/dashboard-network-storage.png" alt="网络访问和世界存储配置" width="100%">
+  <br>
+  <sub>网络、白名单、封禁名单、世界修改槽和 NAND 文件系统状态。</sub>
+</p>
 
-导出文件不是裸 `world.bin`，而是带有以下校验信息的 v1 备份包：
+#### 玩家管理
 
-```text
-8 字节类型标识
-格式版本
-负载长度
-记录尺寸
-记录数量
-CRC32
-原始负载
-```
+可执行：
 
-世界和玩家分开备份：
+- 删除单个玩家；
+- 勾选多个玩家后批量删除；
+- 删除全部玩家；
+- 封禁、解封；
+- 封禁并删除玩家存档。
+
+玩家删除只修改玩家区，不清除世界方块数据。操作使用 `world.bin.new` 替换，并保留上一份 `world.bin.bak`。
+
+#### 灯光曲线
+
+可为在线人数 `0～16` 设置关键点，包括：
+
+- 颜色 A；
+- 颜色 B；
+- 亮度；
+- 波动强度；
+- 动画周期。
+
+无需定义全部人数。例如只设置 0、4、10、16 人，其他人数会在最近两个关键点之间平滑过渡。
+
+#### 网络与访问
+
+可配置：
+
+- Wi-Fi SSID 和密码；
+- 最大在线人数；
+- 白名单；
+- 封禁名单；
+- 正常模式灯光；
+- 玩家加入/离开蜂鸣器。
+
+保存后设备重启，退出一次性 AP 模式并尝试连接新 Wi-Fi。
+
+#### 世界、备份与恢复
+
+可执行：
+
+- 查看 `BlockChange` 槽占用和 NAND FATFS 使用量；
+- 清空世界方块修改并保留玩家；
+- 单独导出和导入世界；
+- 单独导出和导入玩家。
+
+<p align="center">
+  <img src="docs/images/dashboard-backup-system.png" alt="备份恢复和系统页面" width="100%">
+  <br>
+  <sub>世界与玩家分离备份、导入恢复及返回正常模式。</sub>
+</p>
+
+导出文件为带版本、记录尺寸、记录数量和 CRC32 的备份包：
 
 ```text
 bareiron-world-v1.bin
 bareiron-players-v1.bin
 ```
 
-导入时会检查类型、版本、结构尺寸、记录数量、文件长度和 CRC32。校验通过后只写入暂存文件并安排重启；真正替换发生在下次启动、Bareiron 服务器开始运行之前。替换采用 `world.bin.new`，并将上一份完整文件保留为：
+导入校验成功后先写入暂存文件，再重启进行替换；上一份完整存档保留为：
 
 ```text
 /world/world.bin.bak
 ```
 
-“清除世界”只把方块修改区恢复为空，玩家位置、背包等资料仍会保留。玩家导入时会清除旧连接句柄、临时状态位和不安全的运行时指针状态。
+Bareiron 默认周期性写回 `world.bin`，因此导出内容可能比当前内存状态稍旧。
 
-导出的是最近一次已经写入 `world.bin` 的快照。Bareiron 默认约每 15 秒同步一次，因此导出内容可能比当前内存状态稍旧。管理功能的详细说明位于 `docs/WORLD_MANAGEMENT.md`。
+## LIS2DW12 手势
 
-## NAND 数据注意事项
+| 手势 | 行为 |
+|---|---|
+| 一次双击 | 等待 1 秒后，同时切换灯光和蜂鸣器 |
+| 1 秒内连续两次双击 | 保存一次性 AP 标志并重启进入独立 AP 模式 |
 
-- `format_if_mount_failed=true`：首次使用或 FATFS 损坏时可能格式化 NAND。
-- W25N01GV 是 NAND，不可再使用 `esp_flash_*`、外部 NOR 分区和 `wear_levelling` API。
-- Dhara 层负责逻辑页映射、磨损均衡和坏块处理；不要把 NAND 的 128 MiB 物理容量直接当作连续 NOR 地址空间。
-- 若初始化失败，先检查 U1 供电、封装方向、CS/CLK/IO0/IO1，以及 WP#/HOLD# 是否被拉低。
+为了区分两种手势，单次双击的开关动作会延迟至 1 秒判定窗口结束。
 
-## 关键文件
+## NAND 与数据安全
+
+- NAND 以 `SIO / 20 MHz / SPI half-duplex` 运行；
+- FATFS 挂载点为 `/world`；
+- 首次挂载失败时可能自动格式化 NAND，格式化期间不要断电；
+- `CONFIG_NAND_FLASH_VERIFY_WRITE=y` 默认开启写后回读校验；
+- W25N01GV 是 NAND，不能按外部 NOR Flash 使用 `esp_flash_*`、普通分区或 `wear_levelling` API；
+- Dhara 负责逻辑页映射、磨损均衡与坏块处理；
+- 普通固件烧录不会主动擦除外部 NAND，但执行全片擦除、格式化或错误接线仍可能造成数据丢失。
+
+## 常见问题
+
+### `required program not found: node`
+
+安装 Node.js 18 或更高版本，重新打开终端并确认：
+
+```powershell
+node --version
+```
+
+### Java 类版本不匹配
+
+若数据生成器报告 Java 运行时版本过低，请安装 Java 21，并检查 `PATH` 和 `JAVA_HOME`。
+
+### 中文路径导致 Kconfig 或编码错误
+
+将工程移动到纯英文路径，并删除 `.pio` 后重新构建。
+
+### `portal-bg.webp.S not found`
+
+当前版本应通过 `src/portal_bg.c` 编译背景图，而不是 ESP-IDF `EMBED_FILES`。检查 `src/CMakeLists.txt` 中是否仍存在 `EMBED_FILES` 或 `portal-bg.webp`，然后删除 `.pio`：
+
+```powershell
+Remove-Item -Recurse -Force .pio -ErrorAction SilentlyContinue
+pio run
+```
+
+### W25N01GV 初始化失败
+
+检查：
+
+- NAND 供电与封装方向；
+- CS、CLK、IO0、IO1；
+- WP# 和 HOLD# 是否被错误拉低；
+- SPI 引脚是否与表格一致。
+
+### 无法进入服务器
+
+确认：
+
+- 串口中已经出现 `Server listening on port 25565...`；
+- 客户端和设备位于同一局域网；
+- 使用日志中的 STA IP，而不是 `192.168.4.1`；
+- 客户端版本为 Java `1.21.8`；
+- 路由器或系统防火墙没有阻止局域网 TCP `25565`。
+
+## 关键目录
 
 ```text
-src/external_world.c         W25N01GV + Dhara + NAND FATFS
-src/web_portal.c             v14 双语毛玻璃 AP 后台与玩家/灯光管理
-src/world_admin.c            世界/玩家快照、导入导出及选择性删除
-src/status_led.c             人数灯光关键点插值与 9 颗 WS2812 动画
-src/assets/portal-bg.webp    固件内嵌 AP 背景图
-components/app_settings      NVS、封禁名单和灯光曲线
-src/idf_component.yml        Espressif NAND 组件依赖
-src/network_manager.c        STA/AP 和 Wi-Fi 初始化修复
-src/server_runtime.c         Bareiron 任务和玩家监测
-components/bareiron/src/bareiron_status.c  客户端服务器列表在线人数响应（生成后）
-src/status_led.c             RGB 状态显示
-src/buzzer.c                 加入/退出旋律
+components/app_settings/     NVS、封禁名单和灯光曲线
+components/bareiron/         生成并补丁化后的 Bareiron
+src/external_world.c         W25N01GV、Dhara 和 NAND FATFS
+src/network_manager.c        STA、独立 AP 与重启切换
+src/server_runtime.c         Bareiron 服务器任务与玩家监测
+src/status_led.c             9 颗 WS2812 和人数灯光插值
+src/buzzer.c                 玩家加入/离开提示音
 src/lis2dw12.c               双击中断和 AP 手势
-src/web_portal.c             配置与世界管理网页
-src/world_admin.c            玩家列表、占用统计、备份恢复和启动期原子替换
-tools/bootstrap_bareiron.py  固定版本下载和源码补丁
-tools/generate_registries.py Minecraft 注册表生成
+src/web_portal.c             双语 AP 管理后台
+src/world_admin.c            玩家、世界、备份与原子替换
+src/portal_bg.c              编译进固件的背景图片数据
+src/idf_component.yml        Espressif NAND 组件依赖
+tools/bootstrap_bareiron.py  下载和补丁 Bareiron
+tools/generate_registries.py 生成 Minecraft 注册表
+docs/                        原理图和详细说明
 ```
 
-## 版本与验证范围
+## 上游、图片与版权说明
 
-目标环境：
+- Bareiron 上游仓库：[https://github.com/p2r3/bareiron](https://github.com/p2r3/bareiron)
+- 本工程固定提交：`ddb071c36f686832c580fc9b7b2fbfae8100bb32`
+- AP 页面背景图片来源：[Minecraft Collectibles](https://www.minecraft.net/zh-hans/collectibles?tabs=%7B%22tab%22%3A0%7D)
+
+Bareiron 及本集成工程按 GPL-3.0 发布。Minecraft 名称、图像和相关资产的权利归其各自权利人所有。来源标注不代表获得再授权；公开发布或重新分发仓库内的背景图片前，请自行确认具有相应使用权限。
+
+---
+
+# English
+
+## Overview
+
+This repository is a **PlatformIO + ESP-IDF** project targeting:
+
+- ESP32-S3 N16R8 with 16 MB internal flash and 8 MB Octal PSRAM;
+- Winbond W25N01GVZEIG 1 Gbit SPI NAND;
+- nine daisy-chained WS2812 LEDs on GPIO17;
+- a buzzer on GPIO8;
+- a LIS2DW12 accelerometer for double-tap gestures.
+
+It ports and patches [p2r3/bareiron](https://github.com/p2r3/bareiron), pinned to commit `ddb071c36f686832c580fc9b7b2fbfae8100bb32`. World and player data are stored in the NAND FATFS volume at `/world/world.bin`.
+
+In normal mode the device joins the configured Wi-Fi network and starts the Minecraft server on TCP port `25565`. In standalone AP mode the game server remains stopped while the browser dashboard manages Wi-Fi, players, bans, world data, backups, and player-count lighting curves.
+
+## Highlights
+
+- W25N01GV support through Espressif SPI NAND, Dhara, and FATFS;
+- PSRAM-backed Bareiron runtime data;
+- Wi-Fi STA mode with NVS persistence and AP fallback;
+- standalone AP management mode entered through reboot;
+- server-list online/max player count support;
+- per-player, selected-player, and all-player deletion;
+- ban, unban, and ban-and-delete operations;
+- separate world/player export and import with version and CRC32 validation;
+- world reset while preserving player records;
+- configurable WS2812 keyframes for 0–16 online players with interpolation;
+- bilingual glass-style dashboard with sidebar navigation.
+
+## Requirements
+
+| Item | Version or requirement |
+|---|---|
+| PlatformIO / Espressif32 | `6.13.0` |
+| ESP-IDF | `5.5.3` |
+| Python | `3.10+` |
+| Java | **21** |
+| Node.js | `18+` |
+| Git | Required for fetching Bareiron |
+
+Use an ASCII-only project path on Windows, for example:
 
 ```text
-PlatformIO espressif32 6.13.0
-ESP-IDF 5.5.3
-ESP32-S3 N16R8
-W25N01GVZEIG
+D:\pio\bareiron-esp32s3
 ```
 
-工程已按 Espressif 官方 legacy NAND + FATFS 示例改写。新增管理模块已通过 C11 语法检查、导入头字段/CRC 逻辑检查和工程结构检查。生成环境没有连接你的目标板，因此 NAND 上的实际导入、断电恢复和浏览器上传仍需在硬件上验证。
+## Build and Flash
 
-## 许可证
+### 1. Generate Bareiron registries
 
-本集成工程采用 GPL-3.0。Bareiron 保留其上游 GPL-3.0 许可证；Espressif 管理组件在首次构建时按各自许可证下载。
+Run this once on a fresh checkout, or whenever `components/bareiron` has been removed:
 
-## v13 AP 网页稳定性修复
+```powershell
+python tools\generate_registries.py
+```
 
-v12 的管理页根处理函数在 HTTP 任务的 8 KiB 栈上同时放置了设置、玩家摘要和多个大型 HTML 缓冲区。客户端打开网页时，静态栈占用可超过 6.7 KiB，再叠加 `snprintf`、FATFS 和 HTTP 调用栈后可能触发 `StoreProhibited`。
+The script downloads the pinned Bareiron revision, applies the ESP32/NAND/PSRAM patches, downloads the Minecraft `1.21.8` server data generator, and generates `registries.c` and `registries.h`.
 
-v13 将大型缓冲区和状态结构移到 PSRAM 优先的堆分配中，根处理函数静态栈降至约 608 字节，同时将 HTTP 工作任务栈提高到 16 KiB，并处理常见 captive portal 探测路径。
+### 2. Build
 
-### v14.3 PlatformIO background embedding fix
+```powershell
+Remove-Item -Recurse -Force .pio -ErrorAction SilentlyContinue
+pio run
+```
 
-The AP wallpaper is compiled through `src/portal_bg.c` instead of ESP-IDF
-`EMBED_FILES`. This avoids PlatformIO 6.13.0 incorrectly prefixing the build
-folder twice when compiling generated `portal-bg.webp.S` sources on Windows.
-The source image remains at `src/assets/portal-bg.webp` for regeneration.
+### 3. Flash
+
+Replace `COM35` with the actual serial port:
+
+```powershell
+pio run -t upload --upload-port COM35
+```
+
+### 4. Monitor
+
+```powershell
+pio device monitor -p COM35 -b 115200
+```
+
+A successful boot ends with messages similar to:
+
+```text
+network: station IP: 192.168.x.x
+server_runtime: starting bareiron Minecraft server on TCP/25565
+Server listening on port 25565...
+```
+
+## Connect from Minecraft
+
+1. Connect the client and ESP32-S3 to the same LAN.
+2. Read the STA IP from the serial log.
+3. Add `192.168.x.x:25565` as a multiplayer server.
+4. Use Minecraft Java Edition `1.21.8`.
+
+The vanilla server list and PCL2 can display the current and configured maximum player counts, such as `2 / 16`.
+
+## AP Management Mode
+
+The device enters AP mode when no Wi-Fi credentials are stored, Wi-Fi connection repeatedly fails, or two LIS2DW12 double-tap events are detected within the one-second gesture window.
+
+Default access point:
+
+```text
+SSID: Bareiron-XXXX
+Password: bareiron8
+Dashboard: http://192.168.4.1/
+```
+
+AP mode is entered through a system restart. Only SoftAP, DHCP, and the management dashboard are started; the Minecraft server remains stopped.
+
+The dashboard provides:
+
+- Wi-Fi and access-control settings;
+- player deletion and ban management;
+- 0–16 player lighting keyframes;
+- world-change and NAND usage information;
+- world reset while preserving players;
+- separate world and player backup/restore;
+- a command to reboot back into normal mode.
+
+## Storage and Backup
+
+The NAND FATFS volume is mounted at `/world`. Exports are versioned containers rather than raw `world.bin` copies:
+
+```text
+bareiron-world-v1.bin
+bareiron-players-v1.bin
+```
+
+Imports validate type, version, record layout, file length, and CRC32. Valid uploads are staged and applied on the next reboot before Bareiron starts. The previous complete file is retained as `/world/world.bin.bak`.
+
+## Common Issues
+
+### `node` is missing
+
+Install Node.js 18 or later and reopen the terminal.
+
+### Java class version mismatch
+
+Install Java 21 and verify that both `PATH` and `JAVA_HOME` point to it.
+
+### Kconfig or encoding failures on Windows
+
+Move the repository to an ASCII-only path, delete `.pio`, and rebuild.
+
+### `portal-bg.webp.S not found`
+
+The current release compiles the wallpaper through `src/portal_bg.c`; it must not use ESP-IDF `EMBED_FILES`. Remove stale `EMBED_FILES` entries and clean `.pio` before rebuilding.
+
+### The server is unreachable
+
+Verify that the serial log contains `Server listening on port 25565...`, use the STA IP rather than `192.168.4.1`, keep both devices on the same LAN, and use Minecraft Java `1.21.8`.
+
+## Credits and Licensing
+
+- Upstream Bareiron repository: [https://github.com/p2r3/bareiron](https://github.com/p2r3/bareiron)
+- Pinned revision: `ddb071c36f686832c580fc9b7b2fbfae8100bb32`
+- AP wallpaper source: [Minecraft Collectibles](https://www.minecraft.net/zh-hans/collectibles?tabs=%7B%22tab%22%3A0%7D)
+
+Bareiron and this integration are distributed under GPL-3.0. Minecraft names, images, and related assets belong to their respective rights holders. Attribution does not itself grant redistribution rights; verify that you have permission before publishing or redistributing the bundled wallpaper.
