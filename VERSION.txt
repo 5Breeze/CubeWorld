@@ -1,0 +1,3 @@
+Bareiron ESP32-S3 W25N01GV v14.4
+Build fix: portal_bg.c only, no EMBED_FILES, mutable NAND config.
+Includes a robust force-fix script under tools/.

@@ -235,7 +235,7 @@ esp_err_t lis2dw12_init(void)
         return err;
     }
 
-    if (xTaskCreate(gesture_task, "lis2dw_gesture", 4096, NULL, 6, &s_task) != pdPASS) {
+    if (xTaskCreate(gesture_task, "lis2dw_gesture", 6144, NULL, 6, &s_task) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 

@@ -1,3 +1,4 @@
+# v14.3: portal background is compiled directly from portal_bg.c.
 idf_component_register(
     SRCS
         "app_main.c"
@@ -7,6 +8,7 @@ idf_component_register(
         "lis2dw12.c"
         "network_manager.c"
         "web_portal.c"
+        "portal_bg.c"
         "world_admin.c"
         "server_runtime.c"
     INCLUDE_DIRS "."

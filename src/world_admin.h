@@ -16,6 +16,8 @@ typedef enum {
 } world_admin_dataset_t;
 
 typedef struct {
+    uint8_t slot_index;
+    bool has_username;
     char name[WORLD_ADMIN_PLAYER_NAME_MAX + 1];
     char uuid[37];
     int16_t x;
@@ -57,6 +59,9 @@ esp_err_t world_admin_receive_import(httpd_req_t *request,
 
 /* Schedule clearing block changes while preserving saved players. */
 esp_err_t world_admin_schedule_clear_world(void);
+
+/* Atomically delete selected saved-player slots while AP mode is active. */
+esp_err_t world_admin_delete_players(uint16_t slot_mask);
 
 size_t world_admin_world_payload_size(void);
 size_t world_admin_players_payload_size(void);

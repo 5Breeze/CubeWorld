@@ -99,7 +99,7 @@ esp_err_t external_world_init(void)
         return err;
     }
 
-    const spi_nand_flash_config_t nand_config = {
+    spi_nand_flash_config_t nand_config = {
         .device_handle = s_spi_device,
         .io_mode = SPI_NAND_IO_MODE_SIO,
         .flags = spi_flags,

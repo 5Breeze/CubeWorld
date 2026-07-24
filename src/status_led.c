@@ -1,6 +1,5 @@
 #include "status_led.h"
 
-#include <math.h>
 #include <string.h>
 
 #include "app_settings.h"
@@ -30,15 +29,41 @@ static uint8_t scale_u8(uint8_t value, uint8_t brightness)
     return (uint8_t)(((uint16_t)value * brightness) / 255U);
 }
 
+static uint8_t lerp_u8(uint8_t a, uint8_t b, uint16_t numerator,
+                       uint16_t denominator)
+{
+    if (denominator == 0U || a == b) {
+        return a;
+    }
+    const int32_t delta = (int32_t)b - (int32_t)a;
+    const int32_t value = (int32_t)a +
+        (delta * (int32_t)numerator + (int32_t)denominator / 2) /
+        (int32_t)denominator;
+    return (uint8_t)(value < 0 ? 0 : (value > 255 ? 255 : value));
+}
+
+static uint16_t lerp_u16(uint16_t a, uint16_t b, uint16_t numerator,
+                         uint16_t denominator)
+{
+    if (denominator == 0U || a == b) {
+        return a;
+    }
+    const int32_t delta = (int32_t)b - (int32_t)a;
+    const int32_t value = (int32_t)a +
+        (delta * (int32_t)numerator + (int32_t)denominator / 2) /
+        (int32_t)denominator;
+    return (uint16_t)(value < 0 ? 0 : (value > 65535 ? 65535 : value));
+}
+
 static rgb_t hsv_to_rgb(uint16_t hue, uint8_t saturation, uint8_t value)
 {
     const uint8_t region = (uint8_t)((hue / 60U) % 6U);
     const uint16_t remainder = (uint16_t)((hue % 60U) * 255U / 60U);
     const uint8_t p = (uint8_t)((uint16_t)value * (255U - saturation) / 255U);
     const uint8_t q = (uint8_t)((uint16_t)value *
-                                (255U - ((uint16_t)saturation * remainder / 255U)) / 255U);
+        (255U - ((uint16_t)saturation * remainder / 255U)) / 255U);
     const uint8_t t = (uint8_t)((uint16_t)value *
-                                (255U - ((uint16_t)saturation * (255U - remainder) / 255U)) / 255U);
+        (255U - ((uint16_t)saturation * (255U - remainder) / 255U)) / 255U);
     switch (region) {
         case 0: return (rgb_t){value, t, p};
         case 1: return (rgb_t){q, value, p};
@@ -49,22 +74,96 @@ static rgb_t hsv_to_rgb(uint16_t hue, uint8_t saturation, uint8_t value)
     }
 }
 
-static rgb_t player_color(uint8_t players, uint8_t max_players)
+static app_led_profile_t interpolate_profile(const app_settings_t *settings,
+                                             uint8_t player_count)
 {
-    if (players == 0) {
-        return (rgb_t){0, 0, 48};
+    const uint8_t count = player_count > APP_MAX_PLAYERS_HARD
+                              ? APP_MAX_PLAYERS_HARD : player_count;
+    int lower = -1;
+    int upper = -1;
+
+    for (int index = (int)count; index >= 0; --index) {
+        if (settings->led_profiles[index].defined) {
+            lower = index;
+            break;
+        }
     }
-    if (max_players < 2) {
-        return (rgb_t){96, 0, 0};
+    for (int index = (int)count; index < APP_LED_PROFILE_COUNT; ++index) {
+        if (settings->led_profiles[index].defined) {
+            upper = index;
+            break;
+        }
     }
-    const uint8_t capped = players > max_players ? max_players : players;
-    const uint16_t numerator = (uint16_t)(capped - 1U) * 255U;
-    const uint8_t ratio = (uint8_t)(numerator / (uint16_t)(max_players - 1U));
-    return (rgb_t){
-        .r = scale_u8(96, ratio),
-        .g = scale_u8(96, (uint8_t)(255U - ratio)),
-        .b = 0,
+
+    if (lower < 0 && upper < 0) {
+        return (app_led_profile_t) {
+            .defined = 1,
+            .color_a_b = 48,
+            .color_b_b = 48,
+            .brightness = 96,
+            .period_ms = 2000,
+        };
+    }
+    if (lower < 0) {
+        return settings->led_profiles[upper];
+    }
+    if (upper < 0 || upper == lower) {
+        return settings->led_profiles[lower];
+    }
+
+    const app_led_profile_t *a = &settings->led_profiles[lower];
+    const app_led_profile_t *b = &settings->led_profiles[upper];
+    const uint16_t numerator = (uint16_t)((int)count - lower);
+    const uint16_t denominator = (uint16_t)(upper - lower);
+
+    app_led_profile_t result = {
+        .defined = 1,
+        .color_a_r = lerp_u8(a->color_a_r, b->color_a_r,
+                             numerator, denominator),
+        .color_a_g = lerp_u8(a->color_a_g, b->color_a_g,
+                             numerator, denominator),
+        .color_a_b = lerp_u8(a->color_a_b, b->color_a_b,
+                             numerator, denominator),
+        .color_b_r = lerp_u8(a->color_b_r, b->color_b_r,
+                             numerator, denominator),
+        .color_b_g = lerp_u8(a->color_b_g, b->color_b_g,
+                             numerator, denominator),
+        .color_b_b = lerp_u8(a->color_b_b, b->color_b_b,
+                             numerator, denominator),
+        .brightness = lerp_u8(a->brightness, b->brightness,
+                              numerator, denominator),
+        .wave_strength = lerp_u8(a->wave_strength, b->wave_strength,
+                                 numerator, denominator),
+        .period_ms = lerp_u16(a->period_ms, b->period_ms,
+                              numerator, denominator),
     };
+    return result;
+}
+
+static rgb_t profile_pixel(const app_led_profile_t *profile,
+                           size_t led_index, uint32_t elapsed_ms)
+{
+    const uint16_t period = profile->period_ms < 250U
+                                ? 250U : profile->period_ms;
+    const uint8_t time_phase = (uint8_t)(
+        ((elapsed_ms % period) * 256ULL) / period);
+    const uint8_t spatial_phase = (uint8_t)(
+        (led_index * 256U) / BOARD_STATUS_LED_COUNT);
+    const uint8_t phase = (uint8_t)(time_phase + spatial_phase);
+    const uint8_t triangle = phase < 128U
+        ? (uint8_t)(phase * 2U)
+        : (uint8_t)((255U - phase) * 2U);
+    const uint8_t blend = scale_u8(triangle, profile->wave_strength);
+
+    rgb_t color = {
+        .r = lerp_u8(profile->color_a_r, profile->color_b_r, blend, 255U),
+        .g = lerp_u8(profile->color_a_g, profile->color_b_g, blend, 255U),
+        .b = lerp_u8(profile->color_a_b, profile->color_b_b, blend, 255U),
+    };
+    color.r = scale_u8(color.r, profile->brightness);
+    color.g = scale_u8(color.g, profile->brightness);
+    color.b = scale_u8(color.b, profile->brightness);
+    return color;
 }
 
 static void transmit_pixels(const rgb_t pixels[BOARD_STATUS_LED_COUNT])
@@ -91,7 +190,8 @@ static void transmit_pixels(const rgb_t pixels[BOARD_STATUS_LED_COUNT])
 static void led_task(void *argument)
 {
     (void)argument;
-    uint16_t phase = 0;
+    uint16_t ap_phase = 0;
+    uint32_t elapsed_ms = 0;
     rgb_t pixels[BOARD_STATUS_LED_COUNT];
 
     while (true) {
@@ -100,20 +200,23 @@ static void led_task(void *argument)
 
         if (s_ap_mode) {
             for (size_t i = 0; i < BOARD_STATUS_LED_COUNT; ++i) {
-                uint16_t hue = (uint16_t)((phase + i * (360U / BOARD_STATUS_LED_COUNT)) % 360U);
+                const uint16_t hue = (uint16_t)(
+                    (ap_phase + i * (360U / BOARD_STATUS_LED_COUNT)) % 360U);
                 pixels[i] = hsv_to_rgb(hue, 255, 38);
             }
-            phase = (uint16_t)((phase + 4U) % 360U);
+            ap_phase = (uint16_t)((ap_phase + 4U) % 360U);
         } else if (!settings.lights_enabled) {
             memset(pixels, 0, sizeof(pixels));
         } else {
-            rgb_t color = player_color(s_player_count, settings.max_players);
+            const app_led_profile_t profile =
+                interpolate_profile(&settings, s_player_count);
             for (size_t i = 0; i < BOARD_STATUS_LED_COUNT; ++i) {
-                pixels[i] = color;
+                pixels[i] = profile_pixel(&profile, i, elapsed_ms);
             }
         }
 
         transmit_pixels(pixels);
+        elapsed_ms += LED_REFRESH_MS;
         vTaskDelay(pdMS_TO_TICKS(LED_REFRESH_MS));
     }
 }
@@ -163,7 +266,8 @@ esp_err_t status_led_init(void)
         return err;
     }
 
-    BaseType_t created = xTaskCreate(led_task, "status_led", 4096, NULL, 4, NULL);
+    BaseType_t created = xTaskCreate(led_task, "status_led", 6144,
+                                     NULL, 4, NULL);
     if (created != pdPASS) {
         return ESP_ERR_NO_MEM;
     }

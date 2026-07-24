@@ -131,7 +131,7 @@ esp_err_t buzzer_init(void)
     if (s_queue == NULL) {
         return ESP_ERR_NO_MEM;
     }
-    if (xTaskCreate(buzzer_task, "buzzer", 3072, NULL, 3, NULL) != pdPASS) {
+    if (xTaskCreate(buzzer_task, "buzzer", 5120, NULL, 3, NULL) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     ESP_LOGI(TAG, "initialized on GPIO%d", BOARD_BUZZER);

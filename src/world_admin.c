@@ -513,6 +513,8 @@ esp_err_t world_admin_get_status(world_admin_status_t *status)
         }
         world_admin_player_summary_t *summary =
             &status->players[status->saved_player_count++];
+        summary->slot_index = (uint8_t)index;
+        summary->has_username = players[index].name[0] != '\0';
         copy_player_name(&players[index], summary->name, sizeof(summary->name));
         format_uuid(players[index].uuid, summary->uuid);
         summary->x = players[index].x;
@@ -749,6 +751,60 @@ esp_err_t world_admin_receive_import(httpd_req_t *request,
     ESP_LOGW(TAG, "verified and scheduled %s import",
              dataset == WORLD_ADMIN_DATASET_WORLD ? "world" : "players");
     return ESP_OK;
+}
+
+
+esp_err_t world_admin_delete_players(uint16_t slot_mask)
+{
+    if (!external_world_is_ready()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (slot_mask == 0U) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    BlockChange *blocks = admin_alloc(sizeof(block_changes));
+    PlayerData *players = admin_alloc(sizeof(player_data));
+    if (blocks == NULL || players == NULL) {
+        free(blocks);
+        free(players);
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t err = read_current_world(blocks, players);
+    if (err != ESP_OK) {
+        free(blocks);
+        free(players);
+        return err;
+    }
+
+    unsigned deleted = 0;
+    for (size_t index = 0; index < MAX_PLAYERS; ++index) {
+        if ((slot_mask & (uint16_t)(1U << index)) == 0U) {
+            continue;
+        }
+        if (player_slot_used(&players[index])) {
+            ++deleted;
+        }
+        memset(&players[index], 0, sizeof(players[index]));
+        players[index].client_fd = -1;
+    }
+    sanitize_players(players);
+
+    if (deleted == 0U) {
+        free(blocks);
+        free(players);
+        return ESP_ERR_NOT_FOUND;
+    }
+
+    err = replace_world_file(blocks, players);
+    free(blocks);
+    free(players);
+    if (err == ESP_OK) {
+        ESP_LOGW(TAG, "deleted %u saved player slot(s), mask=0x%04x",
+                 deleted, (unsigned)slot_mask);
+    }
+    return err;
 }
 
 esp_err_t world_admin_schedule_clear_world(void)

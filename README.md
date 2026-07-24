@@ -21,6 +21,9 @@ ddb071c36f686832c580fc9b7b2fbfae8100bb32
 - Minecraft/PCL 多人服务器列表实时显示“在线人数 / 最大人数”。
 - AP 管理页显示已保存玩家、世界修改槽占用和 NAND 文件系统占用。
 - 支持清空世界（保留玩家）、分离导出/导入世界与玩家数据。
+- v14 AP 后台使用侧边栏、毛玻璃双语界面，并将 `src/assets/portal-bg.webp` 离线嵌入固件。
+- 支持单个/勾选批量/全部删除玩家，按用户名封禁、解封或“封禁并删除”。
+- 支持在线人数 0～16 的可编辑 WS2812 灯光关键点；未定义人数在相邻关键点之间平滑插值。
 
 ## 硬件引脚
 
@@ -208,14 +211,20 @@ SSID: Bareiron-XXXX
 http://192.168.4.1/
 ```
 
-管理页新增以下内容：
+管理页使用侧边栏分类和毛玻璃风格，支持中英文即时切换。背景图位于 `src/assets/portal-bg.webp`，通过固件内嵌资源离线提供。功能包括：
 
 - 显示 `world.bin` 中已保存的玩家名称、UUID、位置、生命值和饥饿值；
+- 单个删除、勾选批量删除或删除全部已保存玩家；
+- 单个/批量封禁和解封玩家，或“封禁并删除”；封禁优先于白名单；
+- 编辑 0～16 人的灯光关键点，包括两端颜色、亮度、波动强度和周期；
+- 未定义的人数自动在最近关键点之间平滑插值；
 - 显示世界修改槽占用百分比（已使用 `BlockChange` 槽 / 20000）；
 - 显示 W25N01GV FATFS 的已用空间、总空间和占用百分比；
 - 一键清空世界方块修改，保留玩家资料；
 - 导出、导入世界数据；
 - 导出、导入玩家数据。
+
+玩家删除在独立 AP 启动中直接采用 `world.bin.new` + `world.bin.bak` 原子替换；不会改动方块区。封禁名单和灯光曲线保存在 NVS。v14 会自动迁移 v13 的 Wi-Fi、开关、白名单和玩家上限配置，世界 NAND 数据保持不变。详细说明位于 `docs/AP_DASHBOARD_V14.md`。
 
 导出文件不是裸 `world.bin`，而是带有以下校验信息的 v1 备份包：
 
@@ -257,6 +266,11 @@ bareiron-players-v1.bin
 
 ```text
 src/external_world.c         W25N01GV + Dhara + NAND FATFS
+src/web_portal.c             v14 双语毛玻璃 AP 后台与玩家/灯光管理
+src/world_admin.c            世界/玩家快照、导入导出及选择性删除
+src/status_led.c             人数灯光关键点插值与 9 颗 WS2812 动画
+src/assets/portal-bg.webp    固件内嵌 AP 背景图
+components/app_settings      NVS、封禁名单和灯光曲线
 src/idf_component.yml        Espressif NAND 组件依赖
 src/network_manager.c        STA/AP 和 Wi-Fi 初始化修复
 src/server_runtime.c         Bareiron 任务和玩家监测
@@ -292,3 +306,10 @@ W25N01GVZEIG
 v12 的管理页根处理函数在 HTTP 任务的 8 KiB 栈上同时放置了设置、玩家摘要和多个大型 HTML 缓冲区。客户端打开网页时，静态栈占用可超过 6.7 KiB，再叠加 `snprintf`、FATFS 和 HTTP 调用栈后可能触发 `StoreProhibited`。
 
 v13 将大型缓冲区和状态结构移到 PSRAM 优先的堆分配中，根处理函数静态栈降至约 608 字节，同时将 HTTP 工作任务栈提高到 16 KiB，并处理常见 captive portal 探测路径。
+
+### v14.3 PlatformIO background embedding fix
+
+The AP wallpaper is compiled through `src/portal_bg.c` instead of ESP-IDF
+`EMBED_FILES`. This avoids PlatformIO 6.13.0 incorrectly prefixing the build
+folder twice when compiling generated `portal-bg.webp.S` sources on Windows.
+The source image remains at `src/assets/portal-bg.webp` for regeneration.
