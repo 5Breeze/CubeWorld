@@ -10,6 +10,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "status_led.h"
+#include "world_admin.h"
 
 static const char *TAG = "server_runtime";
 static SemaphoreHandle_t s_lock;
@@ -55,8 +56,8 @@ static void player_monitor_task(void *argument)
 
 esp_err_t server_runtime_start(void)
 {
-    if (!external_world_is_ready()) {
-        ESP_LOGE(TAG, "world flash is unavailable; server not started");
+    if (!external_world_is_ready() || !world_admin_storage_safe()) {
+        ESP_LOGE(TAG, "world storage is unavailable or unsafe; server not started");
         return ESP_ERR_INVALID_STATE;
     }
     if (s_lock == NULL) {

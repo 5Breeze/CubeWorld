@@ -12,6 +12,7 @@
 #include "network_manager.h"
 #include "nvs_flash.h"
 #include "status_led.h"
+#include "world_admin.h"
 
 static const char *TAG = "app";
 
@@ -42,10 +43,18 @@ void app_main(void)
     ESP_ERROR_CHECK(buzzer_init());
 
     esp_err_t world_err = external_world_init();
+    if (world_err == ESP_OK) {
+        const esp_err_t admin_err = world_admin_apply_pending();
+        if (admin_err != ESP_OK) {
+            ESP_LOGE(TAG, "pending world management action failed: %s",
+                     esp_err_to_name(admin_err));
+            world_err = admin_err;
+        }
+    }
     if (world_err != ESP_OK) {
-        ESP_LOGE(TAG, "external NAND world volume unavailable: %s",
+        ESP_LOGE(TAG, "external NAND world volume unavailable or unsafe: %s",
                  esp_err_to_name(world_err));
-        ESP_LOGE(TAG, "AP configuration remains available, but the server will not start");
+        ESP_LOGE(TAG, "AP management remains available, but the server will not start");
     }
 
     ESP_ERROR_CHECK(network_manager_init());

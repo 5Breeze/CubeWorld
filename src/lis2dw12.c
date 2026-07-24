@@ -30,7 +30,7 @@
 
 #define LIS2DW_WHO_AM_I_VALUE    0x44
 #define TAP_SRC_DOUBLE_TAP       (1U << 4)
-#define AP_GESTURE_WINDOW_US     (2500LL * 1000LL)
+#define AP_GESTURE_WINDOW_US     (1000LL * 1000LL)
 
 static const char *TAG = "lis2dw12";
 static TaskHandle_t s_task;
@@ -59,40 +59,86 @@ static void IRAM_ATTR int1_isr(void *argument)
     }
 }
 
+static bool read_double_tap_event(void)
+{
+    uint8_t tap_src = 0;
+    return read_reg(REG_TAP_SRC, &tap_src) == ESP_OK &&
+           (tap_src & TAP_SRC_DOUBLE_TAP) != 0;
+}
+
+static void toggle_feedback_outputs(void)
+{
+    app_settings_t settings;
+    app_settings_get(&settings);
+
+    /* Treat lights and buzzer as one gesture-controlled group.  If either
+     * setting was changed independently on the web page, a gesture restores
+     * the group to a deterministic state: fully on unless both were on. */
+    const bool enable = !(settings.lights_enabled && settings.buzzer_enabled);
+    settings.lights_enabled = enable;
+    settings.buzzer_enabled = enable;
+
+    const esp_err_t err = app_settings_save(&settings);
+    if (err == ESP_OK) {
+        ESP_LOGI(TAG, "single double-tap: lights and buzzer %s",
+                 enable ? "enabled" : "disabled");
+    } else {
+        ESP_LOGE(TAG, "failed to persist light/buzzer state: %s",
+                 esp_err_to_name(err));
+    }
+}
+
+static TickType_t remaining_window_ticks(int64_t deadline_us)
+{
+    const int64_t remaining_us = deadline_us - esp_timer_get_time();
+    if (remaining_us <= 0) {
+        return 0;
+    }
+
+    const uint64_t remaining_ms =
+        ((uint64_t)remaining_us + 999ULL) / 1000ULL;
+    TickType_t ticks = pdMS_TO_TICKS(remaining_ms);
+    return ticks == 0 ? 1 : ticks;
+}
+
 static void gesture_task(void *argument)
 {
     (void)argument;
-    int64_t last_double_tap_us = 0;
 
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        uint8_t tap_src = 0;
-        if (read_reg(REG_TAP_SRC, &tap_src) != ESP_OK ||
-            (tap_src & TAP_SRC_DOUBLE_TAP) == 0) {
+        if (!read_double_tap_event()) {
             continue;
         }
 
-        const int64_t now = esp_timer_get_time();
-        if (last_double_tap_us != 0 &&
-            now - last_double_tap_us <= AP_GESTURE_WINDOW_US) {
-            last_double_tap_us = 0;
-            ESP_LOGI(TAG, "second double-tap: entering AP mode");
+        /* Do not toggle immediately.  Waiting until the one-second window
+         * closes lets two consecutive double-taps mean only "enter AP", so
+         * the user's light/buzzer preference is not changed accidentally. */
+        const int64_t deadline_us = esp_timer_get_time() +
+                                    AP_GESTURE_WINDOW_US;
+        bool request_ap = false;
+        ESP_LOGI(TAG,
+                 "first double-tap: waiting 1 second for a second double-tap");
+
+        while (true) {
+            const TickType_t wait_ticks = remaining_window_ticks(deadline_us);
+            if (wait_ticks == 0 ||
+                ulTaskNotifyTake(pdTRUE, wait_ticks) == 0) {
+                break;
+            }
+
+            if (read_double_tap_event()) {
+                request_ap = true;
+                break;
+            }
+        }
+
+        if (request_ap) {
+            ESP_LOGI(TAG, "second double-tap within 1 second: scheduling AP reboot");
             network_manager_request_ap();
-            continue;
-        }
-
-        app_settings_t settings;
-        app_settings_get(&settings);
-        esp_err_t err = ESP_OK;
-        if (settings.lights_enabled) {
-            err = app_settings_set_lights_enabled(false);
-        }
-        if (err == ESP_OK) {
-            ESP_LOGI(TAG, "double-tap: lights disabled");
         } else {
-            ESP_LOGE(TAG, "failed to persist light state: %s", esp_err_to_name(err));
+            toggle_feedback_outputs();
         }
-        last_double_tap_us = now;
     }
 }
 

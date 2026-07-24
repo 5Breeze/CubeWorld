@@ -121,6 +121,30 @@ def _patch_packets(path: Path) -> None:
             '#include "packets.h"\n#include "app_settings.h"',
             "packets settings include",
         )
+    if '#include "bareiron_status.h"' not in text:
+        text = _replace_once(
+            text,
+            '#include "app_settings.h"',
+            '#include "app_settings.h"\n#include "bareiron_status.h"',
+            "status module include",
+        )
+
+    # Delegate the server-list status response to a small integration module.
+    # This keeps the pinned upstream packet code simple while reporting the
+    # live online count and the runtime-configured maximum to Minecraft/PCL.
+    status_marker = "// S->C Status Response (server list ping)"
+    handshake_marker = "// C->S Handshake"
+    status_start = text.find(status_marker)
+    handshake_start = text.find(handshake_marker, status_start + 1)
+    if status_start < 0 or handshake_start < 0:
+        raise RuntimeError("could not locate status response function")
+    status_impl = '''// S->C Status Response (server list ping)
+int sc_statusResponse (int client_fd) {
+    return bareiron_status_send(client_fd);
+}
+
+'''
+    text = text[:status_start] + status_impl + text[handshake_start:]
 
     function_start = "int sc_loginPlay (int client_fd) {"
     runtime_setup = function_start + "\n    app_settings_t runtime_settings;\n    app_settings_get(&runtime_settings);"
@@ -142,11 +166,12 @@ def _patch_packets(path: Path) -> None:
                              "login packet runtime max players")
 
     required = (
+        "return bareiron_status_send(client_fd);",
         "sizeVarInt(runtime_settings.max_players)",
         "writeVarInt(client_fd, runtime_settings.max_players);",
     )
     if not all(item in text for item in required):
-        raise RuntimeError("could not patch runtime max players into login packet")
+        raise RuntimeError("could not patch status/max players into packets")
     path.write_text(text, encoding="utf-8", newline="\n")
 
 def _remove_guarded_block_containing(
@@ -401,8 +426,82 @@ uint8_t bareiron_esp_player_count(void)
 }
 ''', encoding="utf-8", newline="\n")
 
-    _write_component_cmake(root)
+    (root / "include" / "bareiron_status.h").write_text(
+        '''#pragma once
 
+int bareiron_status_send(int client_fd);
+''', encoding="utf-8", newline="\n")
+
+    (root / "src" / "bareiron_status.c").write_text(
+        '''#include "bareiron_status.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "app_settings.h"
+#include "bareiron_esp.h"
+#include "globals.h"
+#include "tools.h"
+#include "varnum.h"
+
+/*
+ * Minecraft server-list status response.
+ *
+ * Keep the JSON in small chunks so the ESP32 does not need a large temporary
+ * allocation. The launcher/client reads players.online and players.max and
+ * renders them as the familiar "online / maximum" value in the server list.
+ */
+int bareiron_status_send(int client_fd)
+{
+    static const char version_json[] =
+        "{\\\"version\\\":{\\\"name\\\":\\\"1.21.8\\\",\\\"protocol\\\":772},";
+    static const char description_json[] =
+        "\\\"description\\\":{\\\"text\\\":\\\"";
+    static const char footer_json[] = "\\\"}}";
+
+    app_settings_t settings;
+    app_settings_get(&settings);
+
+    const unsigned online = (unsigned)bareiron_esp_player_count();
+    const unsigned maximum = (unsigned)settings.max_players;
+
+    char players_json[64];
+    const int players_len = snprintf(
+        players_json,
+        sizeof(players_json),
+        "\\\"players\\\":{\\\"max\\\":%u,\\\"online\\\":%u},",
+        maximum,
+        online
+    );
+    if (players_len < 0 || (size_t)players_len >= sizeof(players_json)) {
+        return 1;
+    }
+
+    const size_t json_len =
+        (sizeof(version_json) - 1U) +
+        (size_t)players_len +
+        (sizeof(description_json) - 1U) +
+        (size_t)motd_len +
+        (sizeof(footer_json) - 1U);
+
+    if (json_len > UINT16_MAX) {
+        return 1;
+    }
+
+    writeVarInt(client_fd, 1 + (int)json_len + sizeVarInt((int)json_len));
+    writeByte(client_fd, 0x00);
+    writeVarInt(client_fd, (int)json_len);
+    send_all(client_fd, version_json, sizeof(version_json) - 1U);
+    send_all(client_fd, players_json, (size_t)players_len);
+    send_all(client_fd, description_json, sizeof(description_json) - 1U);
+    send_all(client_fd, motd, (size_t)motd_len);
+    send_all(client_fd, footer_json, sizeof(footer_json) - 1U);
+    return 0;
+}
+''', encoding="utf-8", newline="\n")
+
+    _write_component_cmake(root)
 
 def _patch_component(root: Path) -> None:
     _patch_main(root / "src" / "main.c")
@@ -418,10 +517,11 @@ def _patch_component(root: Path) -> None:
 def ensure_bareiron(force: bool = False) -> Path:
     if not force and MARKER_FILE.exists():
         if MARKER_FILE.read_text(encoding="ascii").strip() == PINNED_COMMIT:
-            # Older integration bundles may have generated a CMakeLists.txt
-            # containing CONFIGURE_DEPENDS.  Repair it in place even when the
-            # source commit marker says the component is otherwise current.
-            _write_component_cmake(COMPONENT_ROOT)
+            # Repair integration-owned files in place. This upgrades projects
+            # generated by older bundles without redownloading Bareiron or
+            # regenerating the Minecraft registries.
+            _patch_packets(COMPONENT_ROOT / "src" / "packets.c")
+            _write_adapter_files(COMPONENT_ROOT)
             return COMPONENT_ROOT
 
     CACHE_ROOT.mkdir(parents=True, exist_ok=True)

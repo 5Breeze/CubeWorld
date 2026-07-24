@@ -7,6 +7,7 @@ idf_component_register(
         "lis2dw12.c"
         "network_manager.c"
         "web_portal.c"
+        "world_admin.c"
         "server_runtime.c"
     INCLUDE_DIRS "."
     REQUIRES

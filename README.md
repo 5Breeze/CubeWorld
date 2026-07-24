@@ -16,7 +16,11 @@ ddb071c36f686832c580fc9b7b2fbfae8100bb32
 - ESP32-S3 的 8 MB Octal PSRAM 已启用；Bareiron 大型运行数据放入外部 RAM。
 - STA Wi-Fi、连接失败自动回退 AP、网页配置、NVS 保存。
 - 9 颗可寻址 RGB 灯、蜂鸣器、LIS2DW12 双击手势。
+- WS2812 使用 20 MHz RMT 标准化时序；无玩家时显示可见的低亮蓝色待机灯。
 - 运行时最大玩家数、用户名白名单和加入/退出提示。
+- Minecraft/PCL 多人服务器列表实时显示“在线人数 / 最大人数”。
+- AP 管理页显示已保存玩家、世界修改槽占用和 NAND 文件系统占用。
+- 支持清空世界（保留玩家）、分离导出/导入世界与玩家数据。
 
 ## 硬件引脚
 
@@ -109,6 +113,38 @@ python tools\generate_registries.py
 
 日常编译不需要重复执行，除非删除了 `components/bareiron`。
 
+## 客户端在线人数显示
+
+工程会在 Minecraft 的 Server List Ping 状态响应中加入：
+
+```json
+"players": {
+  "max": 16,
+  "online": 2
+}
+```
+
+`online` 来自 Bareiron 当前已进入游戏状态的玩家数，`max` 来自网页配置中的运行时玩家上限。因此 Minecraft Java 1.21.8 和 PCL2 的多人游戏服务器列表会显示类似：
+
+```text
+2 / 16
+```
+
+该功能由生成到 Bareiron 组件中的独立模块实现：
+
+```text
+components/bareiron/src/bareiron_status.c
+components/bareiron/include/bareiron_status.h
+```
+
+从旧版工程升级时，只需替换本工程的 `tools/bootstrap_bareiron.py` 并执行一次：
+
+```powershell
+python tools\bootstrap_bareiron.py
+```
+
+脚本会原地更新状态响应模块，不会重新下载 Bareiron，也不会重新生成注册表。更新后清理 `.pio` 并重新烧录。
+
 ## 编译、烧录和监视
 
 ```powershell
@@ -142,7 +178,7 @@ server_runtime: starting bareiron Minecraft server on TCP/25565
 - 尚未保存 Wi-Fi；
 - 启动后 20 秒仍未获得 IP；
 - Wi-Fi 连续重连失败；
-- 2.5 秒内连续检测到两次 LIS2DW12 双击事件。
+- 1 秒内连续检测到两次 LIS2DW12 双击事件。
 
 默认 AP：
 
@@ -153,6 +189,62 @@ SSID: Bareiron-XXXX
 ```
 
 保存配置后设备会重启并应用新设置。Wi-Fi 初始化顺序已经修复，不会再因 `ESP_ERR_WIFI_MODE` 无限重启。
+
+### LIS2DW12 双击手势
+
+- 第一次双击后开启 1 秒判定窗口。
+- 1 秒内再次双击：写入一次性 AP 启动标志并重启，灯光和蜂鸣器开关保持不变。
+- 1 秒内没有第二次双击：把灯光与蜂鸣器作为一个总开关同时切换。
+- 若网页中两项状态不一致，单次手势会先统一为“全部开启”；当两项都已开启时，单次手势会统一关闭。
+
+因为需要区分“单次双击”和“连续两次双击”，单次切换会在 1 秒窗口结束时生效。AP 通过重启进入，不再对运行中的服务器执行 APSTA 热切换。
+
+
+## AP 世界管理
+
+进入 AP 后打开：
+
+```text
+http://192.168.4.1/
+```
+
+管理页新增以下内容：
+
+- 显示 `world.bin` 中已保存的玩家名称、UUID、位置、生命值和饥饿值；
+- 显示世界修改槽占用百分比（已使用 `BlockChange` 槽 / 20000）；
+- 显示 W25N01GV FATFS 的已用空间、总空间和占用百分比；
+- 一键清空世界方块修改，保留玩家资料；
+- 导出、导入世界数据；
+- 导出、导入玩家数据。
+
+导出文件不是裸 `world.bin`，而是带有以下校验信息的 v1 备份包：
+
+```text
+8 字节类型标识
+格式版本
+负载长度
+记录尺寸
+记录数量
+CRC32
+原始负载
+```
+
+世界和玩家分开备份：
+
+```text
+bareiron-world-v1.bin
+bareiron-players-v1.bin
+```
+
+导入时会检查类型、版本、结构尺寸、记录数量、文件长度和 CRC32。校验通过后只写入暂存文件并安排重启；真正替换发生在下次启动、Bareiron 服务器开始运行之前。替换采用 `world.bin.new`，并将上一份完整文件保留为：
+
+```text
+/world/world.bin.bak
+```
+
+“清除世界”只把方块修改区恢复为空，玩家位置、背包等资料仍会保留。玩家导入时会清除旧连接句柄、临时状态位和不安全的运行时指针状态。
+
+导出的是最近一次已经写入 `world.bin` 的快照。Bareiron 默认约每 15 秒同步一次，因此导出内容可能比当前内存状态稍旧。管理功能的详细说明位于 `docs/WORLD_MANAGEMENT.md`。
 
 ## NAND 数据注意事项
 
@@ -168,10 +260,12 @@ src/external_world.c         W25N01GV + Dhara + NAND FATFS
 src/idf_component.yml        Espressif NAND 组件依赖
 src/network_manager.c        STA/AP 和 Wi-Fi 初始化修复
 src/server_runtime.c         Bareiron 任务和玩家监测
+components/bareiron/src/bareiron_status.c  客户端服务器列表在线人数响应（生成后）
 src/status_led.c             RGB 状态显示
 src/buzzer.c                 加入/退出旋律
 src/lis2dw12.c               双击中断和 AP 手势
-src/web_portal.c             配置网页
+src/web_portal.c             配置与世界管理网页
+src/world_admin.c            玩家列表、占用统计、备份恢复和启动期原子替换
 tools/bootstrap_bareiron.py  固定版本下载和源码补丁
 tools/generate_registries.py Minecraft 注册表生成
 ```
@@ -187,8 +281,14 @@ ESP32-S3 N16R8
 W25N01GVZEIG
 ```
 
-工程已按 Espressif 官方 legacy NAND + FATFS 示例改写并完成静态检查。生成环境没有连接你的目标板，NAND 的首次格式化、长期写入稳定性和 Bareiron 实际世界保存仍需在硬件上验证。
+工程已按 Espressif 官方 legacy NAND + FATFS 示例改写。新增管理模块已通过 C11 语法检查、导入头字段/CRC 逻辑检查和工程结构检查。生成环境没有连接你的目标板，因此 NAND 上的实际导入、断电恢复和浏览器上传仍需在硬件上验证。
 
 ## 许可证
 
 本集成工程采用 GPL-3.0。Bareiron 保留其上游 GPL-3.0 许可证；Espressif 管理组件在首次构建时按各自许可证下载。
+
+## v13 AP 网页稳定性修复
+
+v12 的管理页根处理函数在 HTTP 任务的 8 KiB 栈上同时放置了设置、玩家摘要和多个大型 HTML 缓冲区。客户端打开网页时，静态栈占用可超过 6.7 KiB，再叠加 `snprintf`、FATFS 和 HTTP 调用栈后可能触发 `StoreProhibited`。
+
+v13 将大型缓冲区和状态结构移到 PSRAM 优先的堆分配中，根处理函数静态栈降至约 608 字节，同时将 HTTP 工作任务栈提高到 16 KiB，并处理常见 captive portal 探测路径。

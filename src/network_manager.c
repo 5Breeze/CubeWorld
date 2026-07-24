@@ -8,30 +8,36 @@
 #include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "lwip/ip4_addr.h"
+#include "nvs.h"
 #include "server_runtime.h"
 #include "status_led.h"
 #include "web_portal.h"
 
-#define STA_CONNECT_TIMEOUT_US (20LL * 1000LL * 1000LL)
-#define STA_MAX_RETRIES         5
-#define AP_PASSWORD             "bareiron8"
+#define STA_CONNECT_TIMEOUT_US   (20LL * 1000LL * 1000LL)
+#define STA_MAX_RETRIES           5
+#define AP_PASSWORD               "bareiron8"
+#define BOOT_CONTROL_NAMESPACE    "boot_ctrl"
+#define BOOT_FORCE_AP_KEY         "force_ap"
+#define AP_RESTART_DELAY_MS       120
 
 static const char *TAG = "network";
 static esp_netif_t *s_sta_netif;
 static esp_netif_t *s_ap_netif;
 static esp_timer_handle_t s_fallback_timer;
-static SemaphoreHandle_t s_lock;
-static bool s_wifi_started;
 static bool s_ap_active;
 static bool s_has_credentials;
+static bool s_forced_ap_boot;
+static bool s_restart_pending;
 static unsigned s_retry_count;
 static char s_ip[16] = "0.0.0.0";
 static char s_ap_ssid[33] = "Bareiron";
+static portMUX_TYPE s_restart_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static esp_err_t configure_ap(void)
 {
@@ -55,47 +61,101 @@ static esp_err_t configure_ap(void)
     return esp_wifi_set_config(WIFI_IF_AP, &ap_cfg);
 }
 
+/* Store a one-shot boot request instead of changing Wi-Fi mode while the
+ * Minecraft server, sockets and FATFS are active.  The old live APSTA switch
+ * could race those subsystems and trigger newlib lock assertions. */
+static esp_err_t write_force_ap_flag(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(BOOT_CONTROL_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    err = nvs_set_u8(handle, BOOT_FORCE_AP_KEY, 1U);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+static esp_err_t consume_force_ap_flag(bool *force_ap)
+{
+    if (force_ap == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *force_ap = false;
+
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open(BOOT_CONTROL_NAMESPACE, NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    uint8_t value = 0;
+    err = nvs_get_u8(handle, BOOT_FORCE_AP_KEY, &value);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        nvs_close(handle);
+        return err;
+    }
+
+    *force_ap = value != 0;
+    err = nvs_erase_key(handle, BOOT_FORCE_AP_KEY);
+    if (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) {
+        err = nvs_commit(handle);
+    }
+    nvs_close(handle);
+    return err;
+}
+
+static void ap_restart_task(void *argument)
+{
+    (void)argument;
+    vTaskDelay(pdMS_TO_TICKS(AP_RESTART_DELAY_MS));
+    esp_restart();
+}
+
 void network_manager_request_ap(void)
 {
-    if (s_lock == NULL || !s_wifi_started) {
-        return;
-    }
-
-    xSemaphoreTake(s_lock, portMAX_DELAY);
     if (s_ap_active) {
-        xSemaphoreGive(s_lock);
+        ESP_LOGI(TAG, "AP mode is already active");
         return;
     }
 
-    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
-    if (err == ESP_OK) {
-        err = configure_ap();
-    }
-    if (err == ESP_OK) {
-        s_ap_active = true;
-        status_led_set_ap_mode(true);
-        err = web_portal_start();
+    taskENTER_CRITICAL(&s_restart_mux);
+    const bool already_pending = s_restart_pending;
+    s_restart_pending = true;
+    taskEXIT_CRITICAL(&s_restart_mux);
+    if (already_pending) {
+        return;
     }
 
-    if (err == ESP_OK) {
-        ESP_LOGW(TAG, "AP mode active: SSID %s, password %s",
-                 s_ap_ssid, AP_PASSWORD);
-        ESP_LOGW(TAG, "configuration page: http://192.168.4.1/");
-    } else {
-        ESP_LOGE(TAG, "failed to enter AP mode: %s", esp_err_to_name(err));
-        if (s_has_credentials) {
-            (void)esp_wifi_set_mode(WIFI_MODE_STA);
-        }
-        s_ap_active = false;
-        status_led_set_ap_mode(false);
+    const esp_err_t err = write_force_ap_flag();
+    if (err != ESP_OK) {
+        taskENTER_CRITICAL(&s_restart_mux);
+        s_restart_pending = false;
+        taskEXIT_CRITICAL(&s_restart_mux);
+        ESP_LOGE(TAG, "cannot schedule AP boot: %s", esp_err_to_name(err));
+        return;
     }
-    xSemaphoreGive(s_lock);
+
+    ESP_LOGW(TAG, "AP boot requested; restarting instead of switching Wi-Fi live");
+    if (xTaskCreate(ap_restart_task, "ap_restart", 2048, NULL, 12, NULL) !=
+        pdPASS) {
+        ESP_LOGW(TAG, "restart task allocation failed; restarting now");
+        esp_restart();
+    }
 }
 
 static void fallback_timer_callback(void *argument)
 {
     (void)argument;
-    ESP_LOGW(TAG, "STA connection timed out; enabling AP portal");
+    ESP_LOGW(TAG, "STA connection timed out; rebooting into AP portal");
     network_manager_request_ap();
 }
 
@@ -113,7 +173,7 @@ static void event_handler(void *argument, esp_event_base_t event_base,
 {
     (void)argument;
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_START) {
-        if (s_has_credentials) {
+        if (s_has_credentials && !s_forced_ap_boot) {
             ESP_LOGI(TAG, "connecting to configured Wi-Fi");
             (void)esp_wifi_connect();
             start_fallback_timer();
@@ -123,8 +183,7 @@ static void event_handler(void *argument, esp_event_base_t event_base,
 
     if (event_base == WIFI_EVENT && event_id == WIFI_EVENT_STA_DISCONNECTED) {
         strcpy(s_ip, "0.0.0.0");
-        if (!s_has_credentials) {
-            network_manager_request_ap();
+        if (!s_has_credentials || s_forced_ap_boot) {
             return;
         }
         if (s_retry_count < STA_MAX_RETRIES) {
@@ -133,7 +192,7 @@ static void event_handler(void *argument, esp_event_base_t event_base,
                      s_retry_count, STA_MAX_RETRIES);
             (void)esp_wifi_connect();
         } else {
-            ESP_LOGW(TAG, "Wi-Fi unavailable; enabling AP portal");
+            ESP_LOGW(TAG, "Wi-Fi unavailable; rebooting into AP portal");
             network_manager_request_ap();
         }
         return;
@@ -147,27 +206,24 @@ static void event_handler(void *argument, esp_event_base_t event_base,
             (void)esp_timer_stop(s_fallback_timer);
         }
         ESP_LOGI(TAG, "station IP: %s", s_ip);
-        if (!s_ap_active) {
-            status_led_set_ap_mode(false);
-        }
+        status_led_set_ap_mode(false);
         (void)server_runtime_start();
     }
 }
 
 esp_err_t network_manager_init(void)
 {
-    if (s_lock == NULL) {
-        s_lock = xSemaphoreCreateMutex();
-        if (s_lock == NULL) {
-            return ESP_ERR_NO_MEM;
-        }
-    }
-
     app_settings_t settings;
     app_settings_get(&settings);
     s_has_credentials = settings.wifi_ssid[0] != '\0';
 
-    esp_err_t err = esp_netif_init();
+    esp_err_t err = consume_force_ap_flag(&s_forced_ap_boot);
+    if (err != ESP_OK) {
+        return err;
+    }
+    const bool boot_ap = s_forced_ap_boot || !s_has_credentials;
+
+    err = esp_netif_init();
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
         return err;
     }
@@ -176,10 +232,16 @@ esp_err_t network_manager_init(void)
         return err;
     }
 
-    s_sta_netif = esp_netif_create_default_wifi_sta();
-    s_ap_netif = esp_netif_create_default_wifi_ap();
-    if (s_sta_netif == NULL || s_ap_netif == NULL) {
-        return ESP_ERR_NO_MEM;
+    if (boot_ap) {
+        s_ap_netif = esp_netif_create_default_wifi_ap();
+        if (s_ap_netif == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    } else {
+        s_sta_netif = esp_netif_create_default_wifi_sta();
+        if (s_sta_netif == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
     }
 
     const wifi_init_config_t wifi_init_cfg = WIFI_INIT_CONFIG_DEFAULT();
@@ -202,33 +264,34 @@ esp_err_t network_manager_init(void)
         return err;
     }
 
-    const esp_timer_create_args_t timer_args = {
-        .callback = fallback_timer_callback,
-        .arg = NULL,
-        .dispatch_method = ESP_TIMER_TASK,
-        .name = "wifi_fallback",
-        .skip_unhandled_events = true,
-    };
-    err = esp_timer_create(&timer_args, &s_fallback_timer);
+    if (!boot_ap) {
+        const esp_timer_create_args_t timer_args = {
+            .callback = fallback_timer_callback,
+            .arg = NULL,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "wifi_fallback",
+            .skip_unhandled_events = true,
+        };
+        err = esp_timer_create(&timer_args, &s_fallback_timer);
+        if (err != ESP_OK) {
+            return err;
+        }
+    }
+
+    err = esp_wifi_set_mode(boot_ap ? WIFI_MODE_AP : WIFI_MODE_STA);
     if (err != ESP_OK) {
         return err;
     }
 
-    /* Enable the requested interface before applying its configuration.
-     * esp_wifi_set_config() returns ESP_ERR_WIFI_MODE when WIFI_IF_STA/AP is
-     * not enabled in the current Wi-Fi mode.  This matters on the saved-
-     * credentials path because the driver is still in WIFI_MODE_NULL just
-     * after esp_wifi_init(). */
-    err = esp_wifi_set_mode(s_has_credentials ? WIFI_MODE_STA
-                                              : WIFI_MODE_APSTA);
-    if (err != ESP_OK) {
-        return err;
-    }
-
-    wifi_config_t sta_cfg = {0};
-    if (s_has_credentials) {
+    if (boot_ap) {
+        err = configure_ap();
+        if (err != ESP_OK) {
+            return err;
+        }
+    } else {
+        wifi_config_t sta_cfg = {0};
         const size_t ssid_len = strnlen(settings.wifi_ssid,
-                                         APP_WIFI_SSID_MAX);
+                                        APP_WIFI_SSID_MAX);
         memcpy(sta_cfg.sta.ssid, settings.wifi_ssid, ssid_len);
         strlcpy((char *)sta_cfg.sta.password, settings.wifi_password,
                 sizeof(sta_cfg.sta.password));
@@ -241,30 +304,30 @@ esp_err_t network_manager_init(void)
         if (err != ESP_OK) {
             return err;
         }
-    } else {
-        err = configure_ap();
+    }
+
+    if (!boot_ap) {
+        err = esp_wifi_set_ps(WIFI_PS_NONE);
         if (err != ESP_OK) {
             return err;
         }
-    }
-    err = esp_wifi_set_ps(WIFI_PS_NONE);
-    if (err != ESP_OK) {
-        return err;
     }
     err = esp_wifi_start();
     if (err != ESP_OK) {
         return err;
     }
-    s_wifi_started = true;
-
-    if (!s_has_credentials) {
+    if (boot_ap) {
         s_ap_active = true;
         status_led_set_ap_mode(true);
         err = web_portal_start();
         if (err != ESP_OK) {
             return err;
         }
-        ESP_LOGW(TAG, "no Wi-Fi credentials; AP portal started");
+        if (s_forced_ap_boot) {
+            ESP_LOGW(TAG, "one-shot AP boot active; Minecraft server is not started");
+        } else {
+            ESP_LOGW(TAG, "no Wi-Fi credentials; AP portal started");
+        }
         ESP_LOGW(TAG, "SSID %s, password %s, http://192.168.4.1/",
                  s_ap_ssid, AP_PASSWORD);
     }

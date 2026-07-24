@@ -10,7 +10,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define LED_RMT_RESOLUTION_HZ 10000000U
+#define LED_RMT_RESOLUTION_HZ 20000000U
 #define LED_REFRESH_MS        80U
 
 static const char *TAG = "status_led";
@@ -52,17 +52,17 @@ static rgb_t hsv_to_rgb(uint16_t hue, uint8_t saturation, uint8_t value)
 static rgb_t player_color(uint8_t players, uint8_t max_players)
 {
     if (players == 0) {
-        return (rgb_t){7, 7, 7};
+        return (rgb_t){0, 0, 48};
     }
     if (max_players < 2) {
-        return (rgb_t){48, 0, 0};
+        return (rgb_t){96, 0, 0};
     }
     const uint8_t capped = players > max_players ? max_players : players;
     const uint16_t numerator = (uint16_t)(capped - 1U) * 255U;
     const uint8_t ratio = (uint8_t)(numerator / (uint16_t)(max_players - 1U));
     return (rgb_t){
-        .r = scale_u8(64, ratio),
-        .g = scale_u8(64, (uint8_t)(255U - ratio)),
+        .r = scale_u8(96, ratio),
+        .g = scale_u8(96, (uint8_t)(255U - ratio)),
         .b = 0,
     };
 }
@@ -142,15 +142,15 @@ esp_err_t status_led_init(void)
     const rmt_bytes_encoder_config_t encoder_cfg = {
         .bit0 = {
             .level0 = 1,
-            .duration0 = 3,
+            .duration0 = 7,   /* 0.35 us */
             .level1 = 0,
-            .duration1 = 9,
+            .duration1 = 18,  /* 0.90 us */
         },
         .bit1 = {
             .level0 = 1,
-            .duration0 = 9,
+            .duration0 = 14,  /* 0.70 us */
             .level1 = 0,
-            .duration1 = 3,
+            .duration1 = 11,  /* 0.55 us */
         },
         .flags = { .msb_first = 1 },
     };
