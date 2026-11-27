@@ -11,6 +11,10 @@
 
 #define LED_RMT_RESOLUTION_HZ 20000000U
 #define LED_REFRESH_MS        80U
+#define LED_RMT_DMA_SYMBOLS   256U
+
+_Static_assert(BOARD_STATUS_LED_COUNT * 24U + 1U <= LED_RMT_DMA_SYMBOLS,
+               "RMT DMA buffer must hold all WS2812 data and EOF");
 
 static const char *TAG = "status_led";
 static rmt_channel_handle_t s_channel;
@@ -227,17 +231,38 @@ esp_err_t status_led_init(void)
         .gpio_num = BOARD_LED_DATA,
         .clk_src = RMT_CLK_SRC_DEFAULT,
         .resolution_hz = LED_RMT_RESOLUTION_HZ,
-        .mem_block_symbols = 64,
+        /*
+         * Nine GRB pixels require 216 symbols.  A whole frame fits in this
+         * DMA buffer, so Wi-Fi/server interrupts do not need to refill the
+         * RMT FIFO every few pixels.
+         */
+        .mem_block_symbols = LED_RMT_DMA_SYMBOLS,
         .trans_queue_depth = 2,
-        .intr_priority = 0,
+        .intr_priority = 2,
         .flags = {
             .invert_out = 0,
-            .with_dma = 0,
+            .with_dma = 1,
             .io_loop_back = 0,
             .io_od_mode = 0,
         },
     };
     esp_err_t err = rmt_new_tx_channel(&channel_cfg, &s_channel);
+    if (err == ESP_ERR_NO_MEM || err == ESP_ERR_NOT_FOUND ||
+        err == ESP_ERR_NOT_SUPPORTED || err == ESP_ERR_INVALID_STATE) {
+        /*
+         * Keep the light output functional if every DMA channel is already
+         * occupied.  In non-DMA mode, use all four RMT memory blocks rather
+         * than the previous 64-symbol configuration.
+         */
+        ESP_LOGW(TAG, "RMT DMA channel unavailable (%s); using 192-symbol "
+                 "non-DMA buffer",
+                 esp_err_to_name(err));
+        rmt_tx_channel_config_t fallback_cfg = channel_cfg;
+        fallback_cfg.mem_block_symbols = 192;
+        fallback_cfg.intr_priority = 3;
+        fallback_cfg.flags.with_dma = 0;
+        err = rmt_new_tx_channel(&fallback_cfg, &s_channel);
+    }
     if (err != ESP_OK) {
         return err;
     }
@@ -245,15 +270,15 @@ esp_err_t status_led_init(void)
     const rmt_bytes_encoder_config_t encoder_cfg = {
         .bit0 = {
             .level0 = 1,
-            .duration0 = 7,   /* 0.35 us */
+            .duration0 = 8,   /* 0.40 us */
             .level1 = 0,
-            .duration1 = 18,  /* 0.90 us */
+            .duration1 = 17,  /* 0.85 us */
         },
         .bit1 = {
             .level0 = 1,
-            .duration0 = 14,  /* 0.70 us */
+            .duration0 = 16,  /* 0.80 us */
             .level1 = 0,
-            .duration1 = 11,  /* 0.55 us */
+            .duration1 = 9,   /* 0.45 us */
         },
         .flags = { .msb_first = 1 },
     };

@@ -3,21 +3,22 @@
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "board_pins.h"
 #include "driver/gpio.h"
 #include "driver/spi_master.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "esp_vfs_fat_nand.h"
 #include "spi_nand_flash.h"
 
-#define WORLD_NAND_CLOCK_HZ          (80 * 1000 * 1000)
+#define WORLD_NAND_CLOCK_HZ          (40 * 1000 * 1000)
 #define WORLD_NAND_IO_MODE           SPI_NAND_IO_MODE_QIO
 #define WORLD_NAND_IO_MODE_NAME      "QIO"
 #define WORLD_NAND_MAX_TRANSFER_SIZE (8 * 1024)
 #define WORLD_NAND_ALLOCATION_UNIT   (16 * 1024)
-#define WORLD_NAND_FORMAT_IF_MOUNT_FAILED false
 
 static const char *TAG = "world_nand";
 static const char *MOUNT_PATH = "/world";
@@ -64,6 +65,44 @@ static void release_nand_resources(void)
         (void)spi_bus_free(BOARD_WORLD_SPI_HOST);
         s_bus_owned = false;
     }
+}
+
+static bool nand_volume_is_blank(void)
+{
+    uint32_t page_size = 0;
+    if (spi_nand_flash_get_page_size(s_nand_device, &page_size) != ESP_OK ||
+        page_size == 0) {
+        return false;
+    }
+
+    uint8_t *page = heap_caps_malloc(page_size,
+                                     MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+    if (page == NULL) {
+        page = malloc(page_size);
+    }
+    if (page == NULL) {
+        ESP_LOGE(TAG, "cannot allocate page buffer for blank-NAND check");
+        return false;
+    }
+
+    /*
+     * A FAT volume always uses logical page zero for its boot sector.  Only
+     * format when the complete page is erased; a damaged or foreign
+     * filesystem must remain untouched so that its data can still be recovered.
+     */
+    bool blank = true;
+    if (spi_nand_flash_read_page(s_nand_device, page, 0) != ESP_OK) {
+        blank = false;
+    } else {
+        for (uint32_t index = 0; index < page_size; ++index) {
+            if (page[index] != 0xFFU) {
+                blank = false;
+                break;
+            }
+        }
+    }
+    free(page);
+    return blank;
 }
 
 esp_err_t external_world_init(void)
@@ -140,16 +179,25 @@ esp_err_t external_world_init(void)
              verify_status);
 
     const esp_vfs_fat_mount_config_t mount_config = {
-        .format_if_mount_failed = WORLD_NAND_FORMAT_IF_MOUNT_FAILED,
+        .format_if_mount_failed = false,
         .max_files = 8,
         .allocation_unit_size = WORLD_NAND_ALLOCATION_UNIT,
     };
 
     err = esp_vfs_fat_nand_mount(MOUNT_PATH, s_nand_device, &mount_config);
+    if (err != ESP_OK && nand_volume_is_blank()) {
+        ESP_LOGW(TAG,
+                 "W25N01GV contains no FAT filesystem and is fully erased; "
+                 "provisioning a new FAT volume");
+        esp_vfs_fat_mount_config_t format_config = mount_config;
+        format_config.format_if_mount_failed = true;
+        err = esp_vfs_fat_nand_mount(MOUNT_PATH, s_nand_device,
+                                     &format_config);
+    }
     if (err != ESP_OK) {
         ESP_LOGE(TAG,
-                 "NAND FATFS mount failed: %s; automatic formatting is "
-                 "disabled to protect existing world data",
+                 "NAND FATFS mount failed: %s; non-blank volume preserved "
+                 "because automatic repair is disabled",
                  esp_err_to_name(err));
         release_nand_resources();
         return err;

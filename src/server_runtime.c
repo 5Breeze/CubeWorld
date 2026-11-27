@@ -56,8 +56,32 @@ static void player_monitor_task(void *argument)
 
 esp_err_t server_runtime_start(void)
 {
-    if (!external_world_is_ready() || !world_admin_storage_safe()) {
-        ESP_LOGE(TAG, "world storage is unavailable or unsafe; server not started");
+    if (!external_world_is_ready()) {
+        const esp_err_t world_err = external_world_init();
+        if (world_err == ESP_OK) {
+            const esp_err_t admin_err = world_admin_apply_pending();
+            if (admin_err != ESP_OK) {
+                ESP_LOGE(TAG,
+                         "pending world-management operation failed after "
+                         "late volume mount: %s",
+                         esp_err_to_name(admin_err));
+            }
+        } else {
+            ESP_LOGW(TAG, "world volume mount retry failed: %s",
+                     esp_err_to_name(world_err));
+        }
+    }
+
+    const bool world_ready = external_world_is_ready();
+    const bool storage_safe = world_admin_storage_safe();
+    if (!world_ready || !storage_safe) {
+        if (!world_ready) {
+            ESP_LOGE(TAG, "external world volume is not ready; server not started");
+        }
+        if (!storage_safe) {
+            ESP_LOGE(TAG,
+                     "pending world-management operation failed; server not started");
+        }
         return ESP_ERR_INVALID_STATE;
     }
     if (s_lock == NULL) {

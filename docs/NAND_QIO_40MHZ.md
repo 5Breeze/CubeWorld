@@ -12,7 +12,8 @@ The external W25N01GV is configured as follows:
 - IO3: GPIO9
 - CS#: GPIO10
 - Per-write read-back verification: disabled
-- Automatic format on mount failure: disabled
+- Automatic format of existing or damaged volumes: disabled
+- Automatic first-boot provisioning of a fully erased NAND: enabled
 
 The firmware temporarily enables internal pull-ups on IO2/WP# and IO3/HOLD#
 during reset and device initialisation. After the NAND driver enables quad mode,
@@ -33,5 +34,7 @@ Expected boot log:
 world_nand: W25N01GV initialized: QIO, 40 MHz, write verify disabled
 ```
 
-A mount failure does not format the NAND in this profile. This prevents QIO
-signal-integrity problems from being mistaken for a damaged FAT filesystem.
+A mount failure does not format an existing volume in this profile. The
+firmware formats only after logical page zero has been read successfully and is
+entirely `0xFF`, which confirms that the NAND has never contained a FAT boot
+sector. A damaged or foreign filesystem is preserved for recovery.
